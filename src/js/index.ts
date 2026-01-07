@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import { EventEmitter } from "node:events";
 import type {
   NativeAddon,
   NativeBpfObject,
@@ -444,34 +445,113 @@ export class BpfObject {
 export type RingBufferCallback = (data: Buffer) => void;
 
 /**
- * Ring Buffer - for efficient kernel-to-userspace data streaming
+ * Events emitted by RingBuffer
  */
-export class RingBuffer {
+export interface RingBufferEvents {
+  data: [Buffer];
+  error: [Error];
+}
+
+/**
+ * Ring Buffer - for efficient kernel-to-userspace data streaming
+ *
+ * Wraps libbpf's ring_buffer API with Node.js EventEmitter support.
+ * Data from the BPF program is delivered via 'data' events when using
+ * the start() method, or can be manually polled with poll()/consume().
+ *
+ * @example
+ * ```typescript
+ * const rb = RingBuffer.create(map, (data) => {
+ *   console.log('Received:', data);
+ * });
+ *
+ * // Option 1: Event-driven (recommended)
+ * rb.start(); // Automatically polls when data available
+ *
+ * // Option 2: Manual polling
+ * rb.poll(100); // Poll with 100ms timeout
+ *
+ * // Cleanup
+ * rb.close();
+ * ```
+ */
+export class RingBuffer extends EventEmitter {
   private handle: unknown;
   private _closed = false;
+  private _watching = false;
 
   private constructor(handle: unknown) {
+    super();
     this.handle = handle;
   }
 
   /**
    * Create a ring buffer consumer from a BPF map
    * @param map - BpfMap of type RINGBUF
-   * @param callback - Callback invoked for each data sample
+   * @param callback - Optional callback invoked for each data sample (also emits 'data' event)
    */
-  static create(map: BpfMap, callback: RingBufferCallback): RingBuffer {
-    const handle = addon.ringBufferCreate(map.fd, callback);
-    return new RingBuffer(handle);
+  static create(map: BpfMap, callback?: RingBufferCallback): RingBuffer {
+    const rb = new RingBuffer(null);
+    const wrappedCallback = (data: Buffer) => {
+      rb.emit("data", data);
+      callback?.(data);
+    };
+    rb.handle = addon.ringBufferCreate(map.fd, wrappedCallback);
+    return rb;
   }
 
   /**
    * Create a ring buffer consumer from a map file descriptor
    * @param mapFd - File descriptor of a RINGBUF map
-   * @param callback - Callback invoked for each data sample
+   * @param callback - Optional callback invoked for each data sample (also emits 'data' event)
    */
-  static fromFd(mapFd: number, callback: RingBufferCallback): RingBuffer {
-    const handle = addon.ringBufferCreate(mapFd, callback);
-    return new RingBuffer(handle);
+  static fromFd(mapFd: number, callback?: RingBufferCallback): RingBuffer {
+    const rb = new RingBuffer(null);
+    const wrappedCallback = (data: Buffer) => {
+      rb.emit("data", data);
+      callback?.(data);
+    };
+    rb.handle = addon.ringBufferCreate(mapFd, wrappedCallback);
+    return rb;
+  }
+
+  /**
+   * Start automatic event-driven polling using libuv
+   *
+   * When started, the ring buffer integrates with Node's event loop
+   * and automatically consumes data when available, emitting 'data'
+   * events for each sample.
+   */
+  start(): void {
+    if (this._closed) {
+      throw new Error("Ring buffer is closed");
+    }
+    if (this._watching) {
+      return;
+    }
+    addon.ringBufferStart(this.handle);
+    this._watching = true;
+  }
+
+  /**
+   * Stop automatic event-driven polling
+   *
+   * After stopping, you must manually call poll() or consume() to
+   * receive data.
+   */
+  stop(): void {
+    if (this._closed || !this._watching) {
+      return;
+    }
+    addon.ringBufferStop(this.handle);
+    this._watching = false;
+  }
+
+  /**
+   * Check if automatic polling is active
+   */
+  get watching(): boolean {
+    return this._watching;
   }
 
   /**
@@ -498,7 +578,7 @@ export class RingBuffer {
   }
 
   /**
-   * Get the epoll file descriptor for integration with event loops
+   * Get the epoll file descriptor for custom event loop integration
    */
   get epollFd(): number {
     if (this._closed) {
@@ -519,8 +599,10 @@ export class RingBuffer {
    */
   close(): void {
     if (!this._closed) {
+      this.stop();
       addon.ringBufferClose(this.handle);
       this._closed = true;
+      this.removeAllListeners();
     }
   }
 }

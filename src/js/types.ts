@@ -210,6 +210,8 @@ export interface NativeAddon {
   ringBufferPoll(handle: unknown, timeoutMs: number): number;
   ringBufferConsume(handle: unknown): number;
   ringBufferEpollFd(handle: unknown): number;
+  ringBufferStart(handle: unknown): void;
+  ringBufferStop(handle: unknown): void;
   ringBufferClose(handle: unknown): void;
   MapType: typeof MapType;
   ProgType: typeof ProgType;

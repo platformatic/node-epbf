@@ -1,4 +1,5 @@
 #include "node_bpf.h"
+#include <uv.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -8,6 +9,8 @@ typedef struct {
   napi_env env;
   napi_threadsafe_function tsfn;
   napi_ref callback_ref;
+  uv_poll_t* poll_handle;
+  bool watching;
   bool closed;
 } ring_buffer_wrap_t;
 
@@ -277,6 +280,121 @@ static napi_value napi_bpf_ringbuf_epoll_fd(napi_env env, napi_callback_info inf
   return result;
 }
 
+// libuv poll callback - called when epoll fd is readable
+static void ringbuf_poll_cb(uv_poll_t* handle, int status, int events) {
+  ring_buffer_wrap_t* wrap = (ring_buffer_wrap_t*)handle->data;
+
+  if (status < 0 || wrap->closed || !wrap->rb) {
+    return;
+  }
+
+  if (events & UV_READABLE) {
+    // Consume all available data - this will trigger callbacks
+    ring_buffer__consume(wrap->rb);
+  }
+}
+
+// Callback when poll handle is closed
+static void ringbuf_poll_close_cb(uv_handle_t* handle) {
+  free(handle);
+}
+
+// RingBuffer.startPolling(external) - start watching for data
+static napi_value napi_bpf_ringbuf_start(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1];
+  NAPI_CALL(env, napi_get_cb_info(env, info, &argc, argv, NULL, NULL));
+
+  if (argc < 1) {
+    napi_throw_type_error(env, NULL, "Expected 1 argument: ringbuf");
+    return NULL;
+  }
+
+  ring_buffer_wrap_t* wrap;
+  NAPI_CALL(env, napi_get_value_external(env, argv[0], (void**)&wrap));
+
+  if (!wrap || !wrap->rb || wrap->closed) {
+    return throw_error(env, "Ring buffer is closed");
+  }
+
+  if (wrap->watching) {
+    // Already watching
+    napi_value undefined;
+    napi_get_undefined(env, &undefined);
+    return undefined;
+  }
+
+  // Get the event loop
+  uv_loop_t* loop;
+  NAPI_CALL(env, napi_get_uv_event_loop(env, &loop));
+
+  // Get epoll fd
+  int epoll_fd = ring_buffer__epoll_fd(wrap->rb);
+  if (epoll_fd < 0) {
+    return throw_error(env, "Failed to get epoll fd");
+  }
+
+  // Create poll handle
+  wrap->poll_handle = malloc(sizeof(uv_poll_t));
+  if (!wrap->poll_handle) {
+    return throw_error(env, "Failed to allocate poll handle");
+  }
+
+  int ret = uv_poll_init(loop, wrap->poll_handle, epoll_fd);
+  if (ret < 0) {
+    free(wrap->poll_handle);
+    wrap->poll_handle = NULL;
+    return throw_error(env, "Failed to init poll handle");
+  }
+
+  wrap->poll_handle->data = wrap;
+
+  ret = uv_poll_start(wrap->poll_handle, UV_READABLE, ringbuf_poll_cb);
+  if (ret < 0) {
+    uv_close((uv_handle_t*)wrap->poll_handle, ringbuf_poll_close_cb);
+    wrap->poll_handle = NULL;
+    return throw_error(env, "Failed to start polling");
+  }
+
+  wrap->watching = true;
+
+  napi_value undefined;
+  napi_get_undefined(env, &undefined);
+  return undefined;
+}
+
+// RingBuffer.stopPolling(external) - stop watching for data
+static napi_value napi_bpf_ringbuf_stop(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1];
+  NAPI_CALL(env, napi_get_cb_info(env, info, &argc, argv, NULL, NULL));
+
+  if (argc < 1) {
+    napi_throw_type_error(env, NULL, "Expected 1 argument: ringbuf");
+    return NULL;
+  }
+
+  ring_buffer_wrap_t* wrap;
+  NAPI_CALL(env, napi_get_value_external(env, argv[0], (void**)&wrap));
+
+  if (!wrap) {
+    napi_value undefined;
+    napi_get_undefined(env, &undefined);
+    return undefined;
+  }
+
+  if (wrap->watching && wrap->poll_handle) {
+    uv_poll_stop(wrap->poll_handle);
+    uv_close((uv_handle_t*)wrap->poll_handle, ringbuf_poll_close_cb);
+    wrap->poll_handle = NULL;
+    wrap->watching = false;
+  }
+
+  napi_value undefined;
+  napi_get_undefined(env, &undefined);
+  return undefined;
+}
+
 // RingBuffer.close(external)
 static napi_value napi_bpf_ringbuf_close(napi_env env, napi_callback_info info) {
   size_t argc = 1;
@@ -298,6 +416,14 @@ static napi_value napi_bpf_ringbuf_close(napi_env env, napi_callback_info info) 
   }
 
   wrap->closed = true;
+
+  // Stop polling if active
+  if (wrap->watching && wrap->poll_handle) {
+    uv_poll_stop(wrap->poll_handle);
+    uv_close((uv_handle_t*)wrap->poll_handle, ringbuf_poll_close_cb);
+    wrap->poll_handle = NULL;
+    wrap->watching = false;
+  }
 
   if (wrap->tsfn) {
     napi_release_threadsafe_function(wrap->tsfn, napi_tsfn_release);
@@ -321,6 +447,8 @@ napi_value ring_buffer_init(napi_env env, napi_value exports) {
     { "ringBufferPoll", NULL, napi_bpf_ringbuf_poll, NULL, NULL, NULL, napi_default, NULL },
     { "ringBufferConsume", NULL, napi_bpf_ringbuf_consume, NULL, NULL, NULL, napi_default, NULL },
     { "ringBufferEpollFd", NULL, napi_bpf_ringbuf_epoll_fd, NULL, NULL, NULL, napi_default, NULL },
+    { "ringBufferStart", NULL, napi_bpf_ringbuf_start, NULL, NULL, NULL, napi_default, NULL },
+    { "ringBufferStop", NULL, napi_bpf_ringbuf_stop, NULL, NULL, NULL, napi_default, NULL },
     { "ringBufferClose", NULL, napi_bpf_ringbuf_close, NULL, NULL, NULL, napi_default, NULL },
   };
 
