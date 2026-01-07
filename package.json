@@ -1,0 +1,52 @@
+{
+  "name": "node-ebpf",
+  "version": "0.1.0",
+  "description": "Node.js bindings for libbpf - load and interact with eBPF programs",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "install": "node-gyp rebuild",
+    "build:native": "node-gyp rebuild",
+    "build:ts": "tsc",
+    "build": "npm run build:native && npm run build:ts",
+    "clean": "node-gyp clean && rm -rf dist",
+    "test": "node --test dist/**/*.test.js",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "ebpf",
+    "bpf",
+    "libbpf",
+    "kernel",
+    "tracing",
+    "xdp",
+    "kprobe"
+  ],
+  "author": "",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "os": [
+    "linux"
+  ],
+  "files": [
+    "dist",
+    "build/Release",
+    "src/native",
+    "include",
+    "binding.gyp"
+  ],
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.3.0"
+  },
+  "gypfile": true
+}
