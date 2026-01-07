@@ -16,6 +16,9 @@ static napi_value init(napi_env env, napi_value exports) {
   // Initialize BPF Program class
   bpf_program_init(env, exports);
 
+  // Initialize Ring Buffer functions
+  ring_buffer_init(env, exports);
+
   // Add constants for map types
   napi_value map_types;
   NAPI_CALL(env, napi_create_object(env, &map_types));

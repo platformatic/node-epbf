@@ -186,6 +186,11 @@ export interface NativeBpfLink {
 /**
  * Native addon exports
  */
+/**
+ * Ring buffer callback type
+ */
+export type RingBufferCallback = (data: Buffer) => void;
+
 export interface NativeAddon {
   BpfObject: {
     new (): NativeBpfObject;
@@ -200,6 +205,12 @@ export interface NativeAddon {
   getLibbpfVersion(): string;
   probeProgType(type: ProgType): boolean;
   probeMapType(type: MapType): boolean;
+  // Ring buffer functions
+  ringBufferCreate(mapFd: number, callback: RingBufferCallback): unknown;
+  ringBufferPoll(handle: unknown, timeoutMs: number): number;
+  ringBufferConsume(handle: unknown): number;
+  ringBufferEpollFd(handle: unknown): number;
+  ringBufferClose(handle: unknown): void;
   MapType: typeof MapType;
   ProgType: typeof ProgType;
   UpdateFlags: typeof UpdateFlags;

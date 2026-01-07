@@ -8,6 +8,7 @@
         "src/native/bpf_map.c",
         "src/native/bpf_link.c",
         "src/native/bpf_program.c",
+        "src/native/bpf_ringbuf.c",
         "src/native/utils.c"
       ],
       "include_dirs": [

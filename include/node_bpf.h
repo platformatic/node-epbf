@@ -93,4 +93,7 @@ napi_value create_program_from_bpf_program(napi_env env, struct bpf_program* pro
 // Utility functions
 napi_value utils_init(napi_env env, napi_value exports);
 
+// Ring buffer external references
+napi_value ring_buffer_init(napi_env env, napi_value exports);
+
 #endif // NODE_BPF_H

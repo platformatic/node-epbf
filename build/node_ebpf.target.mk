@@ -112,6 +112,7 @@ OBJS := \
 	$(obj).target/$(TARGET)/src/native/bpf_map.o \
 	$(obj).target/$(TARGET)/src/native/bpf_link.o \
 	$(obj).target/$(TARGET)/src/native/bpf_program.o \
+	$(obj).target/$(TARGET)/src/native/bpf_ringbuf.o \
 	$(obj).target/$(TARGET)/src/native/utils.o
 
 # Add to the list of files we specially track dependencies for.

@@ -439,6 +439,93 @@ export class BpfObject {
 }
 
 /**
+ * Callback for ring buffer data
+ */
+export type RingBufferCallback = (data: Buffer) => void;
+
+/**
+ * Ring Buffer - for efficient kernel-to-userspace data streaming
+ */
+export class RingBuffer {
+  private handle: unknown;
+  private _closed = false;
+
+  private constructor(handle: unknown) {
+    this.handle = handle;
+  }
+
+  /**
+   * Create a ring buffer consumer from a BPF map
+   * @param map - BpfMap of type RINGBUF
+   * @param callback - Callback invoked for each data sample
+   */
+  static create(map: BpfMap, callback: RingBufferCallback): RingBuffer {
+    const handle = addon.ringBufferCreate(map.fd, callback);
+    return new RingBuffer(handle);
+  }
+
+  /**
+   * Create a ring buffer consumer from a map file descriptor
+   * @param mapFd - File descriptor of a RINGBUF map
+   * @param callback - Callback invoked for each data sample
+   */
+  static fromFd(mapFd: number, callback: RingBufferCallback): RingBuffer {
+    const handle = addon.ringBufferCreate(mapFd, callback);
+    return new RingBuffer(handle);
+  }
+
+  /**
+   * Poll for new data with optional timeout
+   * @param timeoutMs - Timeout in milliseconds (0 = non-blocking, -1 = infinite)
+   * @returns Number of samples consumed, or negative error code
+   */
+  poll(timeoutMs = 0): number {
+    if (this._closed) {
+      throw new Error("Ring buffer is closed");
+    }
+    return addon.ringBufferPoll(this.handle, timeoutMs);
+  }
+
+  /**
+   * Consume all available data without blocking
+   * @returns Number of samples consumed
+   */
+  consume(): number {
+    if (this._closed) {
+      throw new Error("Ring buffer is closed");
+    }
+    return addon.ringBufferConsume(this.handle);
+  }
+
+  /**
+   * Get the epoll file descriptor for integration with event loops
+   */
+  get epollFd(): number {
+    if (this._closed) {
+      throw new Error("Ring buffer is closed");
+    }
+    return addon.ringBufferEpollFd(this.handle);
+  }
+
+  /**
+   * Check if the ring buffer is closed
+   */
+  get closed(): boolean {
+    return this._closed;
+  }
+
+  /**
+   * Close the ring buffer and release resources
+   */
+  close(): void {
+    if (!this._closed) {
+      addon.ringBufferClose(this.handle);
+      this._closed = true;
+    }
+  }
+}
+
+/**
  * Set the libbpf log callback
  * @param callback - Callback function or null to disable
  */
