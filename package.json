@@ -39,7 +39,6 @@
   ],
   "files": [
     "dist",
-    "build/Release",
     "src/native",
     "include",
     "binding.gyp"
